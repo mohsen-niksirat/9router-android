@@ -24,6 +24,13 @@ export const PROVIDER_PRESETS: Array<{
   notes: string;
 }> = [
   {
+    name: 'APIsFreeLLM (Free)',
+    kind: 'openai-compat',
+    baseUrl: 'https://api.apisfreellm.com/v1',
+    models: ['free-ai'],
+    notes: 'Free keyless OpenAI-compatible endpoint (no API key required)',
+  },
+  {
     name: 'OpenRouter',
     kind: 'openai-compat',
     baseUrl: 'https://openrouter.ai/api/v1',
@@ -78,6 +85,19 @@ export const PROVIDER_PRESETS: Array<{
 
 export function getDefaultProviders(): ProviderConfig[] {
   return [
+    {
+      id: 'builtin-apisfreellm',
+      name: 'APIsFreeLLM (Free)',
+      kind: 'openai-compat',
+      baseUrl: 'https://api.apisfreellm.com/v1',
+      models: ['free-ai'],
+      defaultModel: 'free-ai',
+      keyStrategy: 'round-robin',
+      roundRobinIndex: 0,
+      keys: [],
+      enabled: true,
+      notes: 'Free keyless OpenAI-compatible provider — works out of the box without an API key.',
+    },
     {
       id: 'builtin-gemini',
       name: 'Google Gemini (BYOK)',
@@ -153,11 +173,29 @@ function safeParse<T>(key: string, fallback: T): T {
 
 export function loadProviders(): ProviderConfig[] {
   const list = safeParse<ProviderConfig[]>(KEYS.providers, []);
-  if (!list.length || !list.some((p) => p.id === 'builtin-gemini')) {
-    return [...getDefaultProviders(), ...list.filter((p) => p.id !== 'builtin-gemini')];
+  const defaults = getDefaultProviders();
+  if (!list.length) {
+    return defaults;
   }
-  const defaultGemini = getDefaultProviders()[0];
-  return list.map((p) => {
+
+  const defaultFreeLlm = defaults.find((p) => p.id === 'builtin-apisfreellm')!;
+  const defaultGemini = defaults.find((p) => p.id === 'builtin-gemini')!;
+
+  const merged = [...list];
+  if (!merged.some((p) => p.id === 'builtin-gemini')) {
+    merged.unshift(defaultGemini);
+  }
+  if (
+    !merged.some(
+      (p) =>
+        p.id === 'builtin-apisfreellm' ||
+        p.baseUrl?.replace(/\/+$/, '').toLowerCase() === 'https://api.apisfreellm.com/v1'
+    )
+  ) {
+    merged.unshift(defaultFreeLlm);
+  }
+
+  return merged.map((p) => {
     if (p.id !== 'builtin-gemini') return p;
     const cleanedModels = p.models.filter((m) => m !== 'gemini-4-hydrogen');
     const models = cleanedModels.length > 0 ? cleanedModels : defaultGemini.models;
