@@ -633,25 +633,27 @@ function AppContent() {
       </aside>
 
       {/* Mobile Compact Top App Bar (52px, keeps combined sticky height <= 15%) */}
-      <header className="lg:hidden h-[52px] shrink-0 px-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md flex items-center justify-between gap-2 z-30">
+      <header className="lg:hidden h-[54px] shrink-0 px-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/85 backdrop-blur-xl flex items-center justify-between gap-2 z-30 shadow-[0_1px_0_rgba(255,255,255,0.03)]">
         <div className="flex items-center gap-2.5 min-w-0">
-          <img
-            src="/icon.svg"
-            alt="9Router"
-            className="w-7 h-7 rounded-lg shrink-0"
-          />
-          <span className="text-sm font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap truncate">
+          <div className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] p-0.5 ring-1 ring-[var(--accent)]/20 flex items-center justify-center shrink-0">
+            <img
+              src="/icon.svg"
+              alt="9Router"
+              className="w-full h-full rounded-[10px]"
+            />
+          </div>
+          <span className="text-[15px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap truncate">
             {t.appName}
           </span>
         </div>
 
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <PWAInstallButton language={settings.language} compact />
           <button
             type="button"
             onClick={() => setShowAboutModal(true)}
             aria-label={t.stats.aboutTitle}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--accent)]"
+            className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface-tonal)]"
           >
             <Info className="w-4 h-4" />
           </button>
@@ -664,7 +666,7 @@ function AppContent() {
               }))
             }
             aria-label={t.stats.language}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-tonal)]"
           >
             {settings.language === 'fa' ? 'EN' : 'فا'}
           </button>
@@ -677,7 +679,7 @@ function AppContent() {
               }))
             }
             aria-label={t.stats.theme}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-tonal)]"
           >
             {settings.theme === 'dark' ? (
               <Sun className="w-4 h-4" />
@@ -849,7 +851,7 @@ function AppContent() {
       </div>
 
       {/* Mobile Android Thumb-Zone Bottom Navigation Bar (Material 3 4-Tab) */}
-      <nav className="lg:hidden shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md grid grid-cols-4 items-center pb-safe z-30">
+      <nav className="lg:hidden shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/90 backdrop-blur-xl grid grid-cols-4 items-center pb-safe z-30 shadow-[0_-4px_20px_rgba(0,0,0,0.12)]">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -859,13 +861,13 @@ function AppContent() {
               key={item.id}
               type="button"
               onClick={() => selectTab(item.id)}
-              className={`min-h-[58px] flex flex-col items-center justify-center gap-1 transition-colors ${
-                active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+              className={`min-h-[60px] flex flex-col items-center justify-center gap-1 ${
+                active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
               }`}
             >
               <span
-                className={`relative px-4 py-1 rounded-full transition-colors ${
-                  active ? 'bg-[var(--accent-soft)]' : ''
+                className={`relative px-4 py-1.5 rounded-full transition-[background-color,transform] duration-200 ${
+                  active ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/20' : ''
                 }`}
               >
                 <Icon className="w-5 h-5" />
@@ -880,7 +882,11 @@ function AppContent() {
                   </span>
                 )}
               </span>
-              <span className="text-[11px] font-medium leading-none whitespace-nowrap">
+              <span
+                className={`text-[11px] leading-none whitespace-nowrap ${
+                  active ? 'font-semibold' : 'font-medium'
+                }`}
+              >
                 {item.label}
               </span>
             </button>

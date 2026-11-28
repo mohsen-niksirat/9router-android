@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  Coins,
   FolderOpen,
+  Gauge,
   Globe,
   KeyRound,
   Lock,
   Moon,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Sun,
   Trash2,
 } from 'lucide-react';
@@ -185,27 +189,47 @@ export const StatsMoreView: React.FC<StatsMoreViewProps> = ({
 
         {/* KPI Row (Real Logged Telemetry, Tabular Numerals) */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4">
-            <div className="text-xs text-[var(--text-muted)]">{t.stats.totalRequests}</div>
-            <div className="text-2xl font-bold text-[var(--text-primary)] mt-1 tabular-nums">
+          <div className="surface-card rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--text-muted)]">{t.stats.totalRequests}</span>
+              <span className="w-7 h-7 rounded-xl bg-[var(--bg-surface-tonal)] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+                <Activity className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            <div className="text-2xl font-bold tracking-tight text-[var(--text-primary)] tabular-nums">
               {summary.totalRequests.toLocaleString()}
             </div>
           </div>
-          <div className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4">
-            <div className="text-xs text-[var(--text-muted)]">{t.stats.totalTokens}</div>
-            <div className="text-2xl font-bold text-[var(--text-primary)] mt-1 tabular-nums">
+          <div className="surface-card rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--text-muted)]">{t.stats.totalTokens}</span>
+              <span className="w-7 h-7 rounded-xl bg-[var(--bg-surface-tonal)] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+                <Coins className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            <div className="text-2xl font-bold tracking-tight text-[var(--text-primary)] tabular-nums">
               {summary.totalTokens.toLocaleString()}
             </div>
           </div>
-          <div className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4">
-            <div className="text-xs text-[var(--text-muted)]">{t.stats.savedTokens}</div>
-            <div className="text-2xl font-bold text-[var(--accent)] mt-1 tabular-nums">
+          <div className="surface-card rounded-3xl bg-[var(--bg-surface)] border border-[var(--accent)]/25 p-4 flex flex-col justify-between gap-2 relative overflow-hidden">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--text-muted)]">{t.stats.savedTokens}</span>
+              <span className="w-7 h-7 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                <Sparkles className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            <div className="text-2xl font-bold tracking-tight text-[var(--accent)] tabular-nums">
               {summary.savedTokens.toLocaleString()}
             </div>
           </div>
-          <div className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4">
-            <div className="text-xs text-[var(--text-muted)]">{t.stats.avgLatency}</div>
-            <div className="text-2xl font-bold text-[var(--text-primary)] mt-1 tabular-nums">
+          <div className="surface-card rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--text-muted)]">{t.stats.avgLatency}</span>
+              <span className="w-7 h-7 rounded-xl bg-[var(--bg-surface-tonal)] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+                <Gauge className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            <div className="text-2xl font-bold tracking-tight text-[var(--text-primary)] tabular-nums">
               {summary.avgLatency}{' '}
               <span className="text-xs font-normal text-[var(--text-muted)]">{t.common.ms}</span>
             </div>
@@ -215,7 +239,7 @@ export const StatsMoreView: React.FC<StatsMoreViewProps> = ({
         {/* Settings + About 2-Column Responsive Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* Appearance, Key Vault Security & App Controls */}
-          <section className="lg:col-span-6 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 sm:p-6 space-y-5">
+          <section className="surface-card lg:col-span-6 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 sm:p-6 space-y-5">
             <h3 className="text-base font-semibold text-[var(--text-primary)]">
               {t.stats.settingsTitle}
             </h3>
@@ -317,17 +341,33 @@ export const StatsMoreView: React.FC<StatsMoreViewProps> = ({
             </div>
 
             {/* RTK Token Compression Toggle */}
-            <label className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)] cursor-pointer">
+            <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]">
               <span className="text-sm text-[var(--text-secondary)]">{t.stats.rtkToggle}</span>
-              <input
-                type="checkbox"
-                checked={settings.rtkCompression}
-                onChange={(e) =>
-                  onUpdateSettings({ ...settings, rtkCompression: e.target.checked })
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.rtkCompression}
+                aria-label={t.stats.rtkToggle}
+                onClick={() =>
+                  onUpdateSettings({ ...settings, rtkCompression: !settings.rtkCompression })
                 }
-                className="w-5 h-5 accent-[var(--accent)] rounded"
-              />
-            </label>
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border p-0.5 transition-colors ${
+                  settings.rtkCompression
+                    ? 'bg-[var(--accent)] border-[var(--accent)]'
+                    : 'bg-[var(--bg-surface-tonal)] border-[var(--border-strong)]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                    settings.rtkCompression
+                      ? settings.language === 'fa'
+                        ? '-translate-x-5'
+                        : 'translate-x-5'
+                      : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
 
             {/* Change Approval Setting (Ask every time vs Accept all) */}
             <div className="pt-4 border-t border-[var(--border-hairline)] space-y-2.5">
