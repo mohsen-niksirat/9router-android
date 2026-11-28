@@ -487,3 +487,108 @@ test('validateClientBaseUrl, checkProviderHealth, and discoverProviderModels han
     }
   );
 });
+
+test('routeChatStreamRequest: streams reasoning_content, reasoning, and thinking content parts via onThinkingDelta', async () => {
+  const tokens: string[] = [];
+  const thinkingChunks: string[] = [];
+
+  await withMockFetch(
+    async () =>
+      sseResponse([
+        'data: {"choices":[{"delta":{"reasoning_content":"Step 1. "}}]}\n\n',
+        'data: {"choices":[{"delta":{"reasoning":"Step 2. "}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":[{"type":"thinking","thinking":"Step 3."},{"type":"text","text":"Final "}]}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"answer."}}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    async () => {
+      const res = await routeChatStreamRequest({
+        targets: [
+          {
+            providerId: 'r1',
+            providerName: 'DeepSeek R1',
+            kind: 'openai-compat',
+            baseUrl: 'https://r1.example.com/v1',
+            model: 'deepseek-reasoner',
+            keys: [{ id: 'k1', apiKey: 'sk-r1' }],
+          },
+        ],
+        messages: [{ role: 'user', content: 'Solve this' }],
+        systemInstruction: 'System',
+        agentMode: 'off',
+        onToken: (t) => tokens.push(t),
+        onThinkingDelta: (t) => thinkingChunks.push(t),
+      });
+
+      assert.equal(res.text, 'Final answer.');
+      assert.equal(res.thinking, 'Step 1. Step 2. Step 3.');
+      assert.deepEqual(tokens, ['Final ', 'answer.']);
+      assert.deepEqual(thinkingChunks, ['Step 1. ', 'Step 2. ', 'Step 3.']);
+    }
+  );
+});
+
+test('routeChatStreamRequest: gracefully returns partial content on per-chunk idle timeout after tokens emit', async () => {
+  let backupCalled = false;
+  const tokens: string[] = [];
+
+  await withMockFetch(
+    async (url) => {
+      if (url.includes('backup.example.com')) {
+        backupCalled = true;
+        return sseResponse(['data: {"choices":[{"delta":{"content":"Backup"}}]}\n\n']);
+      }
+      const encoder = new TextEncoder();
+      let sent = false;
+      const stallingStream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"Partial answer"}}]}\n\n')
+            );
+            return;
+          }
+          // Stall forever on subsequent read
+          return new Promise(() => {});
+        },
+      });
+      return new Response(stallingStream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    },
+    async () => {
+      const res = await routeChatStreamRequest({
+        targets: [
+          {
+            providerId: 'p1',
+            providerName: 'Stalling Primary',
+            kind: 'openai-compat',
+            baseUrl: 'https://primary.example.com/v1',
+            model: 'm1',
+            keys: [{ id: 'k1', apiKey: 'sk-1' }],
+          },
+          {
+            providerId: 'p2',
+            providerName: 'Backup',
+            kind: 'openai-compat',
+            baseUrl: 'https://backup.example.com/v1',
+            model: 'm2',
+            keys: [{ id: 'k2', apiKey: 'sk-2' }],
+          },
+        ],
+        messages: [{ role: 'user', content: 'Hi' }],
+        systemInstruction: 'System',
+        agentMode: 'off',
+        onToken: (t) => tokens.push(t),
+        idleTimeoutMs: 40,
+      });
+
+      assert.equal(res.text, 'Partial answer');
+      assert.equal(res.partial, true);
+      assert.equal(backupCalled, false);
+      assert.deepEqual(tokens, ['Partial answer']);
+    }
+  );
+});

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Gauge,
   Square,
 } from 'lucide-react';
 import { getCopy } from '../i18n';
@@ -185,6 +186,76 @@ const ModelSectionHeader: React.FC<{
   );
 };
 
+function formatLatency(ms: number): string {
+  if (ms >= 1000) {
+    return `${(ms / 1000).toFixed(1)}s`;
+  }
+  return `${Math.round(ms)}ms`;
+}
+
+function formatTokens(tokens: number): string {
+  if (tokens >= 1000) {
+    return `${(tokens / 1000).toFixed(1)}k`;
+  }
+  return `${Math.round(tokens)}`;
+}
+
+const TelemetryPill: React.FC<{
+  providerName?: string;
+  model?: string;
+  latencyMs?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+}> = ({ providerName, model, latencyMs = 0, completionTokens = 0, totalTokens = 0 }) => {
+  const tokPerSec =
+    completionTokens > 0 && latencyMs > 0
+      ? completionTokens / (latencyMs / 1000)
+      : 0;
+
+  const hasAny =
+    Boolean(providerName || model) || latencyMs > 0 || tokPerSec > 0 || totalTokens > 0;
+  if (!hasAny) return null;
+
+  const formattedTps =
+    tokPerSec >= 10 ? Math.round(tokPerSec).toString() : tokPerSec.toFixed(1);
+
+  return (
+    <div className="px-1 pt-0.5">
+      <div
+        dir="ltr"
+        className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 max-w-full px-3 py-1.5 rounded-full bg-[var(--bg-surface-tonal)]/75 border border-[var(--border-hairline)] text-[11px] leading-none text-[var(--text-muted)] font-mono tabular-nums"
+      >
+        <Gauge className="w-3 h-3 text-[var(--accent)] shrink-0" />
+        {(providerName || model) && (
+          <span className="text-[var(--text-secondary)] font-medium truncate max-w-[200px]">
+            {[providerName, model].filter(Boolean).join(' · ')}
+          </span>
+        )}
+        {latencyMs > 0 && (
+          <>
+            {(providerName || model) && <span className="opacity-45">·</span>}
+            <span>{formatLatency(latencyMs)}</span>
+          </>
+        )}
+        {tokPerSec > 0 && (
+          <>
+            <span className="opacity-45">·</span>
+            <span className="text-[var(--text-primary)] font-medium">
+              {formattedTps} tok/s
+            </span>
+          </>
+        )}
+        {totalTokens > 0 && (
+          <>
+            <span className="opacity-45">·</span>
+            <span>{formatTokens(totalTokens)} tok</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
   message,
   language,
@@ -254,6 +325,14 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
             {section.error}
           </div>
         )}
+
+        <TelemetryPill
+          providerName={message.routing?.providerName || section.providerName}
+          model={message.routing?.model || section.model}
+          latencyMs={message.routing?.latencyMs ?? section.latencyMs}
+          completionTokens={message.routing?.completionTokens}
+          totalTokens={message.routing?.totalTokens ?? section.tokens}
+        />
       </div>
     );
   }
@@ -340,6 +419,16 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
           </div>
         );
       })}
+
+      {message.routing && (
+        <TelemetryPill
+          providerName={message.routing.providerName}
+          model={message.routing.model}
+          latencyMs={message.routing.latencyMs}
+          completionTokens={message.routing.completionTokens}
+          totalTokens={message.routing.totalTokens}
+        />
+      )}
     </div>
   );
 };

@@ -45,6 +45,15 @@ interface StatsMoreViewProps {
   onLockVault: () => void;
 }
 
+type UsageTimeRange = 'today' | '7d' | '30d' | 'all';
+
+const TIME_RANGE_OPTIONS: Array<{ id: UsageTimeRange; fa: string; en: string }> = [
+  { id: 'today', fa: 'امروز', en: 'Today' },
+  { id: '7d', fa: '۷ روز', en: '7d' },
+  { id: '30d', fa: '۳۰ روز', en: '30d' },
+  { id: 'all', fa: 'کل', en: 'All' },
+];
+
 const ACCENT_SEEDS: Array<{ id: AccentSeed; color: string; fa: string; en: string }> = [
   { id: 'teal', color: '#0f766e', fa: 'زمردی', en: 'Emerald' },
   { id: 'indigo', color: '#4338ca', fa: 'نیلی', en: 'Indigo' },
@@ -69,6 +78,7 @@ export const StatsMoreView: React.FC<StatsMoreViewProps> = ({
 }) => {
   const t = getCopy(settings.language);
   const nativeMode = isNativeWorkspace();
+  const [timeRange, setTimeRange] = useState<UsageTimeRange>('all');
   const [vaultFormMode, setVaultFormMode] = useState<'none' | 'enable' | 'change' | 'disable'>('none');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -133,20 +143,33 @@ export const StatsMoreView: React.FC<StatsMoreViewProps> = ({
     }
   };
 
+  const filteredLogs = useMemo(() => {
+    if (timeRange === 'all') return usageLogs;
+    const now = Date.now();
+    if (timeRange === 'today') {
+      const d = new Date(now);
+      const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      return usageLogs.filter((r) => r.timestamp >= startOfDay);
+    }
+    const days = timeRange === '7d' ? 7 : 30;
+    const cutoff = now - days * 24 * 60 * 60 * 1000;
+    return usageLogs.filter((r) => r.timestamp >= cutoff);
+  }, [usageLogs, timeRange]);
+
   const summary = useMemo(() => {
-    const totalRequests = usageLogs.length;
-    const totalTokens = usageLogs.reduce((acc, r) => acc + r.totalTokens, 0);
-    const savedTokens = usageLogs.reduce((acc, r) => acc + r.rtkSavedTokens, 0);
+    const totalRequests = filteredLogs.length;
+    const totalTokens = filteredLogs.reduce((acc, r) => acc + r.totalTokens, 0);
+    const savedTokens = filteredLogs.reduce((acc, r) => acc + r.rtkSavedTokens, 0);
     const avgLatency =
       totalRequests > 0
-        ? Math.round(usageLogs.reduce((acc, r) => acc + r.latencyMs, 0) / totalRequests)
+        ? Math.round(filteredLogs.reduce((acc, r) => acc + r.latencyMs, 0) / totalRequests)
         : 0;
 
     const byProviderMap = new Map<
       string,
       { name: string; requests: number; successes: number; tokens: number; totalMs: number }
     >();
-    for (const r of usageLogs) {
+    for (const r of filteredLogs) {
       const existing = byProviderMap.get(r.providerId) ?? {
         name: r.providerName,
         requests: 0,
@@ -168,23 +191,50 @@ export const StatsMoreView: React.FC<StatsMoreViewProps> = ({
       avgLatency,
       providers: Array.from(byProviderMap.values()),
     };
-  }, [usageLogs]);
+  }, [filteredLogs]);
 
   return (
     <div className="h-full overflow-y-auto">
       <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-bold text-[var(--text-primary)]">{t.stats.title}</h2>
-          {usageLogs.length > 0 && (
-            <button
-              type="button"
-              onClick={onClearLogs}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-medium text-[var(--text-secondary)] hover:text-red-500 hover:bg-[var(--bg-surface-tonal)]"
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="radiogroup"
+              aria-label={settings.language === 'fa' ? 'بازه زمانی آمار' : 'Usage time range'}
+              className="inline-flex items-center p-1 rounded-2xl bg-[var(--bg-surface-tonal)] border border-[var(--border-hairline)]"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>{t.stats.clearLogs}</span>
-            </button>
-          )}
+              {TIME_RANGE_OPTIONS.map((opt) => {
+                const active = timeRange === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setTimeRange(opt.id)}
+                    className={`min-h-[44px] px-3.5 rounded-xl text-xs font-medium transition-all duration-150 tabular-nums whitespace-nowrap ${
+                      active
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {settings.language === 'fa' ? opt.fa : opt.en}
+                  </button>
+                );
+              })}
+            </div>
+            {usageLogs.length > 0 && (
+              <button
+                type="button"
+                onClick={onClearLogs}
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl text-xs font-medium text-[var(--text-secondary)] hover:text-red-500 hover:bg-[var(--bg-surface-tonal)] transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t.stats.clearLogs}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* KPI Row (Real Logged Telemetry, Tabular Numerals) */}
@@ -696,11 +746,11 @@ export const StatsMoreView: React.FC<StatsMoreViewProps> = ({
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">
               {t.stats.recentLogs}
             </h3>
-            {usageLogs.length === 0 ? (
+            {filteredLogs.length === 0 ? (
               <p className="text-xs text-[var(--text-muted)]">{t.stats.noLogs}</p>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)] max-h-72 overflow-y-auto">
-                {usageLogs.slice(0, 25).map((log) => (
+                {filteredLogs.slice(0, 25).map((log) => (
                   <div
                     key={log.id}
                     className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"

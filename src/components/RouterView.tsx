@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   Check,
   Cloud,
   KeyRound,
   Layers,
+  Pencil,
   Plus,
   RefreshCw,
   Server,
@@ -65,6 +68,8 @@ export const RouterView: React.FC<RouterViewProps> = ({
 
   // Inline Add Key inputs keyed by providerId
   const [newKeyInput, setNewKeyInput] = useState<Record<string, { label: string; key: string }>>({});
+  const [editingModelsProvId, setEditingModelsProvId] = useState<string | null>(null);
+  const [modelsDraft, setModelsDraft] = useState('');
   const [testingKeyId, setTestingKeyId] = useState<string | null>(null);
   const [discoveringProvId, setDiscoveringProvId] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<{ text: string; ok: boolean } | null>(null);
@@ -197,6 +202,72 @@ export const RouterView: React.FC<RouterViewProps> = ({
           ? { ...p, keys: p.keys.filter((k) => k.id !== keyId) }
           : p
       )
+    );
+  };
+
+  const handleMoveKey = (providerId: string, index: number, direction: -1 | 1) => {
+    onUpdateProviders(
+      providers.map((p) => {
+        if (p.id !== providerId) return p;
+        const targetIndex = index + direction;
+        if (targetIndex < 0 || targetIndex >= p.keys.length) return p;
+        const nextKeys = [...p.keys];
+        const [moved] = nextKeys.splice(index, 1);
+        nextKeys.splice(targetIndex, 0, moved);
+        return { ...p, keys: nextKeys };
+      })
+    );
+  };
+
+  const handleToggleEditModels = (provider: ProviderConfig) => {
+    if (editingModelsProvId === provider.id) {
+      setEditingModelsProvId(null);
+      return;
+    }
+    setEditingModelsProvId(provider.id);
+    setModelsDraft(provider.models.join('\n'));
+  };
+
+  const handleSaveProviderModels = (provider: ProviderConfig) => {
+    const parsed = Array.from(
+      new Set(
+        modelsDraft
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+      )
+    );
+    const nextDefaultModel = parsed.includes(provider.defaultModel)
+      ? provider.defaultModel
+      : parsed[0] || '';
+
+    onUpdateProviders(
+      providers.map((p) =>
+        p.id === provider.id
+          ? { ...p, models: parsed, defaultModel: nextDefaultModel }
+          : p
+      )
+    );
+
+    if (
+      activeRoute.type === 'provider' &&
+      activeRoute.providerId === provider.id &&
+      nextDefaultModel &&
+      !parsed.includes(activeRoute.model)
+    ) {
+      onSelectActiveRoute({
+        type: 'provider',
+        providerId: provider.id,
+        model: nextDefaultModel,
+      });
+    }
+
+    setEditingModelsProvId(null);
+    notify(
+      language === 'fa'
+        ? `لیست مدل‌های ${provider.name} ذخیره شد (${parsed.length})`
+        : `Saved ${parsed.length} models for ${provider.name}`,
+      true
     );
   };
 
@@ -642,7 +713,7 @@ export const RouterView: React.FC<RouterViewProps> = ({
                           type="button"
                           onClick={() => handleDiscoverModels(provider)}
                           disabled={discoveringProvId === provider.id}
-                          className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-tonal)]"
+                          className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-tonal)] transition-colors"
                         >
                           <RefreshCw
                             className={`w-3.5 h-3.5 ${
@@ -650,6 +721,20 @@ export const RouterView: React.FC<RouterViewProps> = ({
                             }`}
                           />
                           <span>{t.router.discoverModels}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleToggleEditModels(provider)}
+                          aria-expanded={editingModelsProvId === provider.id}
+                          className={`inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-xl border text-xs font-medium transition-colors ${
+                            editingModelsProvId === provider.id
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-tonal)]'
+                          }`}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>{language === 'fa' ? 'ویرایش مدل‌ها' : 'Edit Models'}</span>
                         </button>
 
                         {!isBuiltIn && (
@@ -682,6 +767,52 @@ export const RouterView: React.FC<RouterViewProps> = ({
                         }`}
                       >
                         {providerStatus[provider.id].text}
+                      </div>
+                    )}
+
+                    {/* Inline Bulk Model Editor Drawer */}
+                    {editingModelsProvId === provider.id && (
+                      <div className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[var(--text-primary)]">
+                            {language === 'fa'
+                              ? 'ویرایش لیست مدل‌ها (هر خط یک شناسه مدل)'
+                              : 'Edit Models (one model ID per line)'}
+                          </span>
+                          <span className="text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+                            {
+                              modelsDraft
+                                .split(/\r?\n/)
+                                .map((l) => l.trim())
+                                .filter(Boolean).length
+                            }{' '}
+                            {language === 'fa' ? 'مدل' : 'models'}
+                          </span>
+                        </div>
+                        <textarea
+                          dir="ltr"
+                          rows={5}
+                          value={modelsDraft}
+                          onChange={(e) => setModelsDraft(e.target.value)}
+                          placeholder="gpt-4o&#10;claude-3-7-sonnet&#10;deepseek-chat"
+                          className="w-full p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono text-xs leading-5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingModelsProvId(null)}
+                            className="min-h-[44px] px-4 rounded-xl text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-tonal)] transition-colors"
+                          >
+                            {t.files.cancel}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveProviderModels(provider)}
+                            className="min-h-[44px] px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-on)] text-xs font-semibold hover:opacity-90 transition-opacity"
+                          >
+                            {t.files.save}
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -738,7 +869,7 @@ export const RouterView: React.FC<RouterViewProps> = ({
                           <p className="text-xs text-[var(--text-muted)]">{t.router.noKeysHint}</p>
                         ) : (
                           <div className="divide-y divide-[var(--border-hairline)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] overflow-hidden">
-                            {provider.keys.map((k) => {
+                            {provider.keys.map((k, keyIdx) => {
                               const cooling = Boolean(k.cooldownUntil && k.cooldownUntil > Date.now());
                               const statusText = cooling
                                 ? t.router.cooldownActive
@@ -757,6 +888,11 @@ export const RouterView: React.FC<RouterViewProps> = ({
                                 >
                                   <div className="min-w-0 space-y-0.5">
                                     <div className="flex items-center gap-2 font-medium text-[var(--text-primary)]">
+                                      {provider.keys.length > 1 && (
+                                        <span className="text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
+                                          #{keyIdx + 1}
+                                        </span>
+                                      )}
                                       <span>{k.label}</span>
                                       <span className="font-mono text-[var(--text-muted)]" dir="ltr">
                                         {k.maskedPreview}
@@ -784,21 +920,46 @@ export const RouterView: React.FC<RouterViewProps> = ({
                                     )}
                                   </div>
 
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex items-center gap-1">
+                                    {provider.keys.length > 1 && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMoveKey(provider.id, keyIdx, -1)}
+                                          disabled={keyIdx === 0}
+                                          aria-label={language === 'fa' ? 'انتقال کلید به بالا' : 'Move key up'}
+                                          title={language === 'fa' ? 'بالا' : 'Move up'}
+                                          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-tonal)] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                                        >
+                                          <ArrowUp className="w-4 h-4" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMoveKey(provider.id, keyIdx, 1)}
+                                          disabled={keyIdx === provider.keys.length - 1}
+                                          aria-label={language === 'fa' ? 'انتقال کلید به پایین' : 'Move key down'}
+                                          title={language === 'fa' ? 'پایین' : 'Move down'}
+                                          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-tonal)] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                                        >
+                                          <ArrowDown className="w-4 h-4" />
+                                        </button>
+                                      </>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => handlePingProviderOrKey(provider, k)}
                                       disabled={testingKeyId === k.id}
-                                      className="min-h-[36px] px-2.5 rounded-lg bg-[var(--bg-surface-tonal)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)]"
+                                      className="min-h-[44px] px-3 rounded-xl bg-[var(--bg-surface-tonal)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] transition-colors"
                                     >
                                       {testingKeyId === k.id ? t.router.testing : t.router.testHealth}
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => handleRemoveKey(provider.id, k.id)}
-                                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-red-500"
+                                      aria-label={language === 'fa' ? 'حذف کلید' : 'Remove key'}
+                                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[var(--text-muted)] hover:text-red-500 hover:bg-[var(--bg-surface-tonal)] transition-colors"
                                     >
-                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <Trash2 className="w-4 h-4" />
                                     </button>
                                   </div>
                                 </div>

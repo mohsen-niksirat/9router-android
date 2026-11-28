@@ -146,10 +146,50 @@ const SLASH_COMMANDS = [
   { cmd: '/plan', fa: 'تغییر به حالت برنامه‌ریزی (فقط خواندن)', en: 'Switch to Plan mode (read-only)' },
   { cmd: '/build', fa: 'تغییر به حالت ساخت و ویرایش فایل', en: 'Switch to Build mode (read/write)' },
   { cmd: '/chat', fa: 'حالت چت ساده بدون ابزار فایل', en: 'Plain chat mode (no tools)' },
+  { cmd: '/imagine', fa: 'تولید تصویر رایگان با هوش مصنوعی (/imagine <توضیح>)', en: 'Generate free AI image (/imagine <prompt>)' },
   { cmd: '/tree', fa: 'نمایش لیست فایل‌های فضای کاری', en: 'List workspace files' },
   { cmd: '/export', fa: 'دانلود ZIP کل فضای کاری', en: 'Export workspace as ZIP' },
   { cmd: '/clear', fa: 'پاکسازی پیام‌های نشست فعلی', en: 'Clear current session messages' },
 ];
+
+const STARTER_PROMPT_CARDS = [
+  {
+    id: 'inspect',
+    titleFa: 'بررسی فضای کاری',
+    titleEn: 'Inspect Workspace',
+    descFa: 'ساختار فایل‌ها را تحلیل کن و نقشه تغییرات بده',
+    descEn: 'Analyze project files and outline next steps',
+    promptFa: 'فایل‌های فضای کاری را بررسی کن و یک خلاصه دقیق از ساختار پروژه و پیشنهادهای بهبود بده.',
+    promptEn: 'Inspect the workspace files and give me a concise architecture summary with improvement suggestions.',
+  },
+  {
+    id: 'build',
+    titleFa: 'ساخت صفحه وب واکنش‌گرا',
+    titleEn: 'Build Responsive UI',
+    descFa: 'یک صفحه مدرن و آماده پیش‌نمایش موبایل بساز',
+    descEn: 'Scaffold a clean, mobile-ready HTML/CSS page',
+    promptFa: 'یک صفحه وب مدرن، مینیمال و واکنش‌گرا برای معرفی یک محصول فناوری با HTML/CSS/JS بساز.',
+    promptEn: 'Build a clean, minimal, mobile-responsive landing page in HTML/CSS/JS ready for in-app preview.',
+  },
+  {
+    id: 'refactor',
+    titleFa: 'دیباگ و بازنویسی کد',
+    titleEn: 'Debug & Refactor',
+    descFa: 'اشکالات کد را پیدا کن و با Diff اصلاح کن',
+    descEn: 'Find edge-case bugs and propose clean patches',
+    promptFa: 'کدهای موجود در فضای کاری را از نظر باگ، کارایی و خوانایی بررسی کن و اصلاحات لازم را با Diff پیشنهاد بده.',
+    promptEn: 'Review the workspace code for bugs, performance issues, and readability, then propose targeted patches.',
+  },
+  {
+    id: 'imagine',
+    titleFa: 'تولید تصویر با /imagine',
+    titleEn: 'Generate Image (/imagine)',
+    descFa: 'ساخت سریع تصویر باکیفیت بدون نیاز به API',
+    descEn: 'Create a 1024×1024 AI image instantly for free',
+    promptFa: '/imagine minimal architectural workspace on a misty morning, soft natural light, studio photography',
+    promptEn: '/imagine minimal architectural workspace on a misty morning, soft natural light, studio photography',
+  },
+] as const;
 
 export const AgentView: React.FC<AgentViewProps> = ({
   language,
@@ -575,7 +615,60 @@ Current workspace files:\n${fileList || '(empty)'}\n${langHint}`;
   };
 
   const handleSlashCommand = async (raw: string): Promise<boolean> => {
-    const cmd = raw.trim().toLowerCase();
+    const trimmed = raw.trim();
+    const cmd = trimmed.toLowerCase();
+    if (cmd === '/imagine' || cmd.startsWith('/imagine ')) {
+      const prompt = trimmed.slice('/imagine'.length).trim();
+      if (!prompt) {
+        setInput('/imagine ');
+        showToast(
+          language === 'fa'
+            ? 'توضیح تصویر را بعد از /imagine بنویسید'
+            : 'Type an image description after /imagine'
+        );
+        setTimeout(() => composerTextareaRef.current?.focus(), 0);
+        return true;
+      }
+      const encoded = encodeURIComponent(prompt);
+      const imageUrl = `https://image.pollinations.ai/prompt/${encoded}?width=1024&height=1024&nologo=true`;
+      const safeAlt = prompt.replace(/[\[\]]/g, '');
+      const now = Date.now();
+      const userMsg: ChatMessage = {
+        id: `u_${now}`,
+        role: 'user',
+        content: trimmed,
+        createdAt: now,
+      };
+      const assistantMsg: ChatMessage = {
+        id: `a_${now + 1}`,
+        role: 'assistant',
+        content: `![${safeAlt}](${imageUrl})`,
+        createdAt: now + 1,
+        routing: {
+          providerName: 'Pollinations AI',
+          model: 'flux',
+          latencyMs: 0,
+          promptTokens: 0,
+          completionTokens: 0,
+          totalTokens: 0,
+          fallbackUsed: false,
+          attempts: [],
+        },
+      };
+      const nextTitle =
+        activeSession.messages.length === 0
+          ? prompt.slice(0, 38)
+          : activeSession.title;
+      recordPromptHistory(trimmed, activeSession.agentMode);
+      onUpdateSession({
+        ...activeSession,
+        title: nextTitle,
+        messages: [...activeSession.messages, userMsg, assistantMsg],
+        updatedAt: now + 1,
+      });
+      setInput('');
+      return true;
+    }
     if (cmd === '/plan') {
       onUpdateSession({ ...activeSession, agentMode: 'plan' });
       showToast(t.agent.planHint);
@@ -637,7 +730,7 @@ Current workspace files:\n${fileList || '(empty)'}\n${langHint}`;
     const text = (overrideText ?? input).trim();
     if ((!text && attachments.length === 0) || isBusy) return;
 
-    if (text.startsWith('/') && !text.includes(' ')) {
+    if (text.startsWith('/')) {
       const handled = await handleSlashCommand(text);
       if (handled) return;
     }
@@ -1438,18 +1531,41 @@ Current workspace files:\n${fileList || '(empty)'}\n${langHint}`;
                   </div>
                 </div>
 
-                {/* Starter Agent Prompts */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {[t.agent.starter1, t.agent.starter2, t.agent.starter3].map((prompt, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => handleSend(prompt)}
-                      className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-start text-sm leading-6 text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
-                    >
-                      {prompt}
-                    </button>
-                  ))}
+                {/* Starter Agent Prompts (2x2 Grid) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {STARTER_PROMPT_CARDS.map((card) => {
+                    const cardTitle = language === 'fa' ? card.titleFa : card.titleEn;
+                    const cardDesc = language === 'fa' ? card.descFa : card.descEn;
+                    const cardPrompt = language === 'fa' ? card.promptFa : card.promptEn;
+                    const CardIcon =
+                      card.id === 'inspect'
+                        ? FolderTree
+                        : card.id === 'build'
+                          ? FileCode2
+                          : card.id === 'refactor'
+                            ? ShieldCheck
+                            : ImagePlus;
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        onClick={() => handleSend(cardPrompt)}
+                        className="group min-h-[76px] p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-start hover:border-[var(--accent)] hover:bg-[var(--bg-surface-tonal)]/45 active:scale-[0.985] transition-all duration-150 flex items-start gap-3"
+                      >
+                        <span className="w-9 h-9 rounded-xl bg-[var(--bg-surface-tonal)] text-[var(--accent)] flex items-center justify-center shrink-0 group-hover:bg-[var(--accent-soft)] transition-colors">
+                          <CardIcon className="w-4 h-4" />
+                        </span>
+                        <span className="min-w-0 space-y-1">
+                          <span className="block text-sm font-semibold text-[var(--text-primary)] leading-5">
+                            {cardTitle}
+                          </span>
+                          <span className="block text-xs text-[var(--text-secondary)] leading-5 line-clamp-2">
+                            {cardDesc}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {/* Existing Sessions List */}

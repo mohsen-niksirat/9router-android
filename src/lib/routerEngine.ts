@@ -46,7 +46,12 @@ export interface RouterChatRequest {
 
 export interface RouterChatStreamRequest extends RouterChatRequest {
   onToken: (textChunk: string) => void;
+  onThinkingDelta?: (thinkingChunk: string) => void;
   signal?: AbortSignal;
+  /** Initial connection timeout in ms (defaults to 15s when fallbacks exist, 25s otherwise). */
+  connectTimeoutMs?: number;
+  /** Per-chunk idle timeout in ms while streaming (defaults to 45s; no total wall-clock cap). */
+  idleTimeoutMs?: number;
 }
 
 export class StreamAbortedError extends Error {
@@ -74,6 +79,8 @@ export interface RouteAttemptLog {
 
 export interface RouterChatResponse {
   text: string;
+  thinking?: string;
+  partial?: boolean;
   toolCalls: NormalizedToolCall[];
   rawModelParts?: unknown[];
   providerId: string;
@@ -665,6 +672,8 @@ async function callOpenAICompatibleDirect(
       choices?: Array<{
         message?: {
           content?: string | null;
+          reasoning_content?: string | null;
+          reasoning?: string | null;
           tool_calls?: Array<{
             id?: string;
             function?: { name?: string; arguments?: string };
@@ -697,6 +706,8 @@ async function callOpenAICompatibleDirect(
 
     const choiceMsg = parsed.choices?.[0]?.message;
     const text = typeof choiceMsg?.content === 'string' ? choiceMsg.content : '';
+    const thinkingRaw = choiceMsg?.reasoning_content ?? choiceMsg?.reasoning;
+    const thinking = typeof thinkingRaw === 'string' && thinkingRaw.length > 0 ? thinkingRaw : undefined;
     const toolCalls: NormalizedToolCall[] = (choiceMsg?.tool_calls ?? []).map((tc, idx) => {
       let parsedArgs: Record<string, unknown> = {};
       try {
@@ -720,6 +731,7 @@ async function callOpenAICompatibleDirect(
 
     return {
       text,
+      ...(thinking ? { thinking } : {}),
       toolCalls,
       providerId: target.providerId,
       providerName: target.providerName,
@@ -882,23 +894,51 @@ export async function routeChatRequest(req: RouterChatRequest): Promise<RouterCh
   throw finalErr;
 }
 
-function createLinkedAbortController(
+const DEFAULT_CONNECT_TIMEOUT_FALLBACK_MS = 15_000;
+const DEFAULT_CONNECT_TIMEOUT_SINGLE_MS = 25_000;
+const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 45_000;
+
+class StreamIdleTimeoutError extends Error {
+  readonly isIdleTimeout = true;
+
+  constructor(idleMs: number) {
+    super(`Stream idle timeout after ${idleMs}ms`);
+    this.name = 'StreamIdleTimeoutError';
+  }
+}
+
+function createConnectAbortController(
   externalSignal?: AbortSignal,
-  timeoutMs = 90_000
+  connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_SINGLE_MS
 ): {
   controller: AbortController;
+  clearConnectTimeout: () => void;
   cleanup: () => void;
   isExternallyAborted: () => boolean;
+  didConnectTimeout: () => boolean;
 } {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let connectTimedOut = false;
+  let connectTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    connectTimedOut = true;
+    controller.abort();
+  }, connectTimeoutMs);
+
+  const clearConnectTimeout = () => {
+    if (connectTimer !== null) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+  };
 
   const onExternalAbort = () => {
+    clearConnectTimeout();
     controller.abort();
   };
 
   if (externalSignal) {
     if (externalSignal.aborted) {
+      clearConnectTimeout();
       controller.abort();
     } else {
       externalSignal.addEventListener('abort', onExternalAbort, { once: true });
@@ -907,12 +947,35 @@ function createLinkedAbortController(
 
   return {
     controller,
+    clearConnectTimeout,
     cleanup: () => {
-      clearTimeout(timeout);
+      clearConnectTimeout();
       externalSignal?.removeEventListener('abort', onExternalAbort);
     },
     isExternallyAborted: () => Boolean(externalSignal?.aborted),
+    didConnectTimeout: () => connectTimedOut,
   };
+}
+
+async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new StreamIdleTimeoutError(idleTimeoutMs));
+        }, idleTimeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 function buildGeminiContents(messages: IncomingMessage[]) {
@@ -995,7 +1058,9 @@ async function callGeminiStreamDirect(
   messages: IncomingMessage[],
   systemInstruction: string,
   onToken: (textChunk: string) => void,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_SINGLE_MS,
+  idleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS
 ): Promise<Omit<RouterChatResponse, 'attempts'>> {
   const start = Date.now();
   const modelName = (target.model || 'gemini-2.5-flash').replace(/^models\//, '');
@@ -1008,7 +1073,8 @@ async function callGeminiStreamDirect(
       : {}),
   };
 
-  const { controller, cleanup, isExternallyAborted } = createLinkedAbortController(externalSignal);
+  const { controller, clearConnectTimeout, cleanup, isExternallyAborted, didConnectTimeout } =
+    createConnectAbortController(externalSignal, connectTimeoutMs);
   let emittedAnyToken = false;
   let partialText = '';
 
@@ -1030,6 +1096,7 @@ async function callGeminiStreamDirect(
       body: JSON.stringify(body),
       signal: controller.signal,
     });
+    clearConnectTimeout();
 
     if (!res.ok) {
       const { parsed, rawText } = await parseJsonSafely<{ error?: { message?: string } }>(res);
@@ -1074,14 +1141,25 @@ async function callGeminiStreamDirect(
     const acc = createGeminiSseStreamAccumulator(wrappedOnToken);
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
+    let idleTimedOut = false;
 
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await readChunkWithIdleTimeout(reader, idleTimeoutMs);
         if (done) break;
         acc.push(decoder.decode(value, { stream: true }));
       }
       acc.push(decoder.decode());
+    } catch (streamErr) {
+      if (streamErr instanceof StreamIdleTimeoutError) {
+        idleTimedOut = true;
+        reader.cancel().catch(() => {});
+        if (!emittedAnyToken) {
+          throw streamErr;
+        }
+      } else {
+        throw streamErr;
+      }
     } finally {
       reader.releaseLock();
     }
@@ -1089,6 +1167,7 @@ async function callGeminiStreamDirect(
     const final = acc.finish();
     return {
       text: final.text,
+      ...(idleTimedOut ? { partial: true } : {}),
       toolCalls: [],
       providerId: target.providerId,
       providerName: target.providerName,
@@ -1101,9 +1180,12 @@ async function callGeminiStreamDirect(
     if (isExternallyAborted()) {
       throw new StreamAbortedError(partialText, []);
     }
-    const wrapped = (
-      err instanceof Error ? err : new Error('Gemini stream request failed')
-    ) as Error & { emittedTokens?: boolean; partialText?: string };
+    const baseErr = didConnectTimeout()
+      ? new Error(`Connect timeout after ${connectTimeoutMs}ms`)
+      : err instanceof Error
+        ? err
+        : new Error('Gemini stream request failed');
+    const wrapped = baseErr as Error & { emittedTokens?: boolean; partialText?: string };
     wrapped.emittedTokens = emittedAnyToken;
     wrapped.partialText = partialText;
     throw wrapped;
@@ -1120,7 +1202,10 @@ async function callOpenAICompatibleStreamDirect(
   systemInstruction: string,
   includeUsageOption: boolean,
   onToken: (textChunk: string) => void,
-  externalSignal?: AbortSignal
+  onThinkingDelta?: (thinkingChunk: string) => void,
+  externalSignal?: AbortSignal,
+  connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_SINGLE_MS,
+  idleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS
 ): Promise<Omit<RouterChatResponse, 'attempts'>> {
   const start = Date.now();
   if (!target.baseUrl) {
@@ -1136,7 +1221,8 @@ async function callOpenAICompatibleStreamDirect(
     ...(includeUsageOption ? { stream_options: { include_usage: true } } : {}),
   };
 
-  const { controller, cleanup, isExternallyAborted } = createLinkedAbortController(externalSignal);
+  const { controller, clearConnectTimeout, cleanup, isExternallyAborted, didConnectTimeout } =
+    createConnectAbortController(externalSignal, connectTimeoutMs);
   let emittedAnyToken = false;
   let partialText = '';
 
@@ -1144,6 +1230,11 @@ async function callOpenAICompatibleStreamDirect(
     emittedAnyToken = true;
     partialText += chunk;
     onToken(chunk);
+  };
+
+  const wrappedOnThinkingDelta = (chunk: string) => {
+    emittedAnyToken = true;
+    onThinkingDelta?.(chunk);
   };
 
   try {
@@ -1158,6 +1249,7 @@ async function callOpenAICompatibleStreamDirect(
       body: JSON.stringify(body),
       signal: controller.signal,
     });
+    clearConnectTimeout();
 
     if (!res.ok) {
       const { parsed, rawText } = await parseJsonSafely<{
@@ -1175,7 +1267,13 @@ async function callOpenAICompatibleStreamDirect(
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (!res.body || contentType.includes('application/json')) {
       const { parsed, isHtml } = await parseJsonSafely<{
-        choices?: Array<{ message?: { content?: string | null } }>;
+        choices?: Array<{
+          message?: {
+            content?: string | null;
+            reasoning_content?: string | null;
+            reasoning?: string | null;
+          };
+        }>;
         usage?: {
           prompt_tokens?: number;
           completion_tokens?: number;
@@ -1187,15 +1285,19 @@ async function callOpenAICompatibleStreamDirect(
           `Endpoint returned non-JSON response (${endpointUrl}). Verify the Base URL.`
         );
       }
-      const text = typeof parsed.choices?.[0]?.message?.content === 'string'
-        ? parsed.choices[0].message.content
-        : '';
+      const choiceMsg = parsed.choices?.[0]?.message;
+      const thinkingRaw = choiceMsg?.reasoning_content ?? choiceMsg?.reasoning;
+      const thinking =
+        typeof thinkingRaw === 'string' && thinkingRaw.length > 0 ? thinkingRaw : undefined;
+      if (thinking) wrappedOnThinkingDelta(thinking);
+      const text = typeof choiceMsg?.content === 'string' ? choiceMsg.content : '';
       if (text) wrappedOnToken(text);
       const promptTokens = parsed.usage?.prompt_tokens ?? 0;
       const completionTokens = parsed.usage?.completion_tokens ?? 0;
       const totalTokens = parsed.usage?.total_tokens ?? promptTokens + completionTokens;
       return {
         text,
+        ...(thinking ? { thinking } : {}),
         toolCalls: [],
         providerId: target.providerId,
         providerName: target.providerName,
@@ -1206,17 +1308,28 @@ async function callOpenAICompatibleStreamDirect(
       };
     }
 
-    const acc = createOpenAISseStreamAccumulator(wrappedOnToken);
+    const acc = createOpenAISseStreamAccumulator(wrappedOnToken, wrappedOnThinkingDelta);
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
+    let idleTimedOut = false;
 
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await readChunkWithIdleTimeout(reader, idleTimeoutMs);
         if (done) break;
         acc.push(decoder.decode(value, { stream: true }));
       }
       acc.push(decoder.decode());
+    } catch (streamErr) {
+      if (streamErr instanceof StreamIdleTimeoutError) {
+        idleTimedOut = true;
+        reader.cancel().catch(() => {});
+        if (!emittedAnyToken) {
+          throw streamErr;
+        }
+      } else {
+        throw streamErr;
+      }
     } finally {
       reader.releaseLock();
     }
@@ -1224,6 +1337,8 @@ async function callOpenAICompatibleStreamDirect(
     const final = acc.finish();
     return {
       text: final.text,
+      ...(final.thinking ? { thinking: final.thinking } : {}),
+      ...(idleTimedOut ? { partial: true } : {}),
       toolCalls: [],
       providerId: target.providerId,
       providerName: target.providerName,
@@ -1236,9 +1351,12 @@ async function callOpenAICompatibleStreamDirect(
     if (isExternallyAborted()) {
       throw new StreamAbortedError(partialText, []);
     }
-    const wrapped = (
-      err instanceof Error ? err : new Error('Upstream stream request failed')
-    ) as Error & { emittedTokens?: boolean; partialText?: string };
+    const baseErr = didConnectTimeout()
+      ? new Error(`Connect timeout after ${connectTimeoutMs}ms`)
+      : err instanceof Error
+        ? err
+        : new Error('Upstream stream request failed');
+    const wrapped = baseErr as Error & { emittedTokens?: boolean; partialText?: string };
     wrapped.emittedTokens = emittedAnyToken;
     wrapped.partialText = partialText;
     throw wrapped;
@@ -1263,6 +1381,15 @@ export async function routeChatStreamRequest(
 
   const attempts: RouteAttemptLog[] = [];
   let lastError = 'No configured provider targets available. Add an API key in Router settings.';
+
+  const totalEndpoints = req.targets.reduce(
+    (sum, t) => sum + Math.max(1, (t.keys ?? []).length),
+    0
+  );
+  const connectTimeoutMs =
+    req.connectTimeoutMs ??
+    (totalEndpoints > 1 ? DEFAULT_CONNECT_TIMEOUT_FALLBACK_MS : DEFAULT_CONNECT_TIMEOUT_SINGLE_MS);
+  const idleTimeoutMs = req.idleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
 
   for (const target of req.targets) {
     if (req.signal?.aborted) {
@@ -1300,7 +1427,9 @@ export async function routeChatStreamRequest(
             req.messages,
             req.systemInstruction,
             req.onToken,
-            req.signal
+            req.signal,
+            connectTimeoutMs,
+            idleTimeoutMs
           );
           attempts.push({
             providerId: target.providerId,
@@ -1377,7 +1506,10 @@ export async function routeChatStreamRequest(
             req.systemInstruction,
             true,
             req.onToken,
-            req.signal
+            req.onThinkingDelta,
+            req.signal,
+            connectTimeoutMs,
+            idleTimeoutMs
           );
         } catch (firstErr) {
           if (firstErr instanceof StreamAbortedError || req.signal?.aborted) {
@@ -1406,7 +1538,10 @@ export async function routeChatStreamRequest(
               req.systemInstruction,
               false,
               req.onToken,
-              req.signal
+              req.onThinkingDelta,
+              req.signal,
+              connectTimeoutMs,
+              idleTimeoutMs
             );
           } else {
             throw firstErr;

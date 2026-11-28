@@ -6,6 +6,7 @@ export interface SseUsageStats {
 
 export interface ParsedOpenAISseEvent {
   text?: string;
+  thinking?: string;
   done?: boolean;
   usage?: SseUsageStats;
 }
@@ -17,6 +18,7 @@ export interface ParsedGeminiSseEvent {
 
 export interface SseStreamResult {
   text: string;
+  thinking?: string;
   done: boolean;
   usage: SseUsageStats;
   emittedAnyToken: boolean;
@@ -63,7 +65,8 @@ export function createSseLineParser(onData: (payload: string) => void): {
 
 /**
  * Parses a single OpenAI-compatible SSE `data:` payload.
- * Handles `[DONE]`, `choices[0].delta.content`, and final `usage` chunks.
+ * Handles `[DONE]`, `choices[0].delta.content` (string or content-part array),
+ * `delta.reasoning_content` / `delta.reasoning`, and final `usage` chunks.
  */
 export function parseOpenAISseData(data: string): ParsedOpenAISseEvent {
   const trimmed = data.trim();
@@ -72,10 +75,25 @@ export function parseOpenAISseData(data: string): ParsedOpenAISseEvent {
     return { done: true };
   }
 
+  type OpenAIContentPart = {
+    type?: string;
+    text?: string;
+    thinking?: string;
+    reasoning?: string;
+  };
+
   let parsed: {
     choices?: Array<{
-      delta?: { content?: string | null };
-      message?: { content?: string | null };
+      delta?: {
+        content?: string | OpenAIContentPart[] | null;
+        reasoning_content?: string | null;
+        reasoning?: string | null;
+      };
+      message?: {
+        content?: string | OpenAIContentPart[] | null;
+        reasoning_content?: string | null;
+        reasoning?: string | null;
+      };
     }>;
     usage?: {
       prompt_tokens?: number;
@@ -90,9 +108,43 @@ export function parseOpenAISseData(data: string): ParsedOpenAISseEvent {
   }
 
   const out: ParsedOpenAISseEvent = {};
-  const deltaContent = parsed.choices?.[0]?.delta?.content;
-  if (typeof deltaContent === 'string' && deltaContent.length > 0) {
-    out.text = deltaContent;
+  const delta = parsed.choices?.[0]?.delta;
+  const textParts: string[] = [];
+  const thinkingParts: string[] = [];
+
+  if (delta) {
+    const reasoningContent = delta.reasoning_content;
+    const reasoning = delta.reasoning;
+    if (typeof reasoningContent === 'string' && reasoningContent.length > 0) {
+      thinkingParts.push(reasoningContent);
+    } else if (typeof reasoning === 'string' && reasoning.length > 0) {
+      thinkingParts.push(reasoning);
+    }
+
+    const deltaContent = delta.content;
+    if (typeof deltaContent === 'string' && deltaContent.length > 0) {
+      textParts.push(deltaContent);
+    } else if (Array.isArray(deltaContent)) {
+      for (const part of deltaContent) {
+        if (!part || typeof part !== 'object') continue;
+        const partType = typeof part.type === 'string' ? part.type.toLowerCase() : '';
+        if (partType === 'thinking' || partType === 'reasoning') {
+          const t = part.thinking ?? part.reasoning ?? part.text;
+          if (typeof t === 'string' && t.length > 0) {
+            thinkingParts.push(t);
+          }
+        } else if (typeof part.text === 'string' && part.text.length > 0) {
+          textParts.push(part.text);
+        }
+      }
+    }
+  }
+
+  if (textParts.length > 0) {
+    out.text = textParts.join('');
+  }
+  if (thinkingParts.length > 0) {
+    out.thinking = thinkingParts.join('');
   }
 
   if (parsed.usage && typeof parsed.usage === 'object') {
@@ -157,13 +209,18 @@ export function parseGeminiSseData(data: string): ParsedGeminiSseEvent {
 
 /**
  * Accumulates an OpenAI-compatible SSE byte-decoded text stream, emitting each token chunk
- * immediately via `onToken` and collecting final text + usage stats.
+ * immediately via `onToken` (and reasoning/thinking deltas via `onThinkingDelta`) and collecting
+ * final text, thinking, and usage stats.
  */
-export function createOpenAISseStreamAccumulator(onToken: (chunk: string) => void): {
+export function createOpenAISseStreamAccumulator(
+  onToken: (chunk: string) => void,
+  onThinkingDelta?: (thinkingChunk: string) => void
+): {
   push: (chunk: string) => void;
   finish: () => SseStreamResult;
 } {
   let fullText = '';
+  let fullThinking = '';
   let done = false;
   let emittedAnyToken = false;
   let usage: SseUsageStats = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
@@ -173,6 +230,11 @@ export function createOpenAISseStreamAccumulator(onToken: (chunk: string) => voi
     if (event.done) {
       done = true;
       return;
+    }
+    if (event.thinking) {
+      emittedAnyToken = true;
+      fullThinking += event.thinking;
+      onThinkingDelta?.(event.thinking);
     }
     if (event.text) {
       emittedAnyToken = true;
@@ -190,7 +252,13 @@ export function createOpenAISseStreamAccumulator(onToken: (chunk: string) => voi
     },
     finish(): SseStreamResult {
       parser.flush();
-      return { text: fullText, done, usage, emittedAnyToken };
+      return {
+        text: fullText,
+        ...(fullThinking ? { thinking: fullThinking } : {}),
+        done,
+        usage,
+        emittedAnyToken,
+      };
     },
   };
 }
