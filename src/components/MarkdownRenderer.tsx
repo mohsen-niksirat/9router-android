@@ -30,7 +30,7 @@ const CodeBlock: React.FC<{ className?: string; children?: React.ReactNode }> = 
     return (
       <code
         dir="ltr"
-        className="inline-block px-1.5 py-0.5 mx-0.5 rounded-md bg-[var(--bg-surface-tonal)] text-[var(--text-primary)] font-mono text-[0.86em]"
+        className="inline-block [unicode-bidi:isolate] px-1.5 py-0.5 mx-0.5 rounded-md bg-[var(--bg-surface-tonal)] text-[var(--text-primary)] font-mono text-[0.86em]"
       >
         {children}
       </code>
@@ -94,12 +94,33 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
             ) : (
               <span>{children}</span>
             ),
-          p: ({ children }) => <p className="leading-7">{children}</p>,
+          p: ({ children }) => (
+            <p dir="auto" className="leading-7 [unicode-bidi:plaintext]">
+              {children}
+            </p>
+          ),
           ul: ({ children }) => <ul className="list-disc ps-5 space-y-1">{children}</ul>,
           ol: ({ children }) => <ol className="list-decimal ps-5 space-y-1">{children}</ol>,
-          h1: ({ children }) => <h1 className="text-lg font-bold mt-3 mb-1">{children}</h1>,
-          h2: ({ children }) => <h2 className="text-base font-bold mt-3 mb-1">{children}</h2>,
-          h3: ({ children }) => <h3 className="text-[15px] font-semibold mt-2 mb-1">{children}</h3>,
+          li: ({ children }) => (
+            <li dir="auto" className="[unicode-bidi:plaintext]">
+              {children}
+            </li>
+          ),
+          h1: ({ children }) => (
+            <h1 dir="auto" className="text-lg font-bold mt-3 mb-1 [unicode-bidi:plaintext]">
+              {children}
+            </h1>
+          ),
+          h2: ({ children }) => (
+            <h2 dir="auto" className="text-base font-bold mt-3 mb-1 [unicode-bidi:plaintext]">
+              {children}
+            </h2>
+          ),
+          h3: ({ children }) => (
+            <h3 dir="auto" className="text-[15px] font-semibold mt-2 mb-1 [unicode-bidi:plaintext]">
+              {children}
+            </h3>
+          ),
           table: ({ children }) => (
             <div className="overflow-x-auto my-2 rounded-xl border border-[var(--border-hairline)]">
               <table className="w-full text-sm border-collapse">{children}</table>

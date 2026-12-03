@@ -26,6 +26,19 @@ interface FilesConsoleSheetProps {
 
 const QUICK_COMMANDS = ['ls', 'pwd', 'help', 'clear'] as const;
 
+const EXTRA_KEYS: Array<{ label: string; insert?: string; run?: string; action?: 'up' | 'down' }> = [
+  { label: '↑', action: 'up' },
+  { label: '↓', action: 'down' },
+  { label: 'ls', run: 'ls' },
+  { label: 'cd ..', run: 'cd ..' },
+  { label: 'pwd', run: 'pwd' },
+  { label: 'cat', insert: 'cat ' },
+  { label: 'grep', insert: 'grep ' },
+  { label: '/', insert: '/' },
+  { label: './', insert: './' },
+  { label: 'help', run: 'help' },
+];
+
 export const FilesConsoleSheet: React.FC<FilesConsoleSheetProps> = ({
   language,
   open,
@@ -50,6 +63,7 @@ export const FilesConsoleSheet: React.FC<FilesConsoleSheetProps> = ({
   const [historyIdx, setHistoryIdx] = useState<number>(-1);
   const [running, setRunning] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [fontSize, setFontSize] = useState<number>(12);
 
   const outputEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -205,6 +219,24 @@ export const FilesConsoleSheet: React.FC<FilesConsoleSheetProps> = ({
 
           <button
             type="button"
+            onClick={() => setFontSize((s) => Math.max(10, s - 1))}
+            aria-label="Decrease terminal font size"
+            title="A-"
+            className="min-h-[34px] px-2 flex items-center justify-center rounded-lg font-mono text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-tonal)]"
+          >
+            A-
+          </button>
+          <button
+            type="button"
+            onClick={() => setFontSize((s) => Math.min(18, s + 1))}
+            aria-label="Increase terminal font size"
+            title="A+"
+            className="min-h-[34px] px-2 flex items-center justify-center rounded-lg font-mono text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-tonal)]"
+          >
+            A+
+          </button>
+          <button
+            type="button"
             onClick={() => setEntries([])}
             aria-label="Clear console"
             title="clear"
@@ -234,7 +266,8 @@ export const FilesConsoleSheet: React.FC<FilesConsoleSheetProps> = ({
       {/* Monospace Output Pane */}
       <div
         dir="ltr"
-        className="flex-1 min-h-0 overflow-y-auto p-3 bg-[var(--bg-canvas)] font-mono text-[12px] leading-5 space-y-2.5 select-text"
+        style={{ fontSize: `${fontSize}px`, lineHeight: `${Math.round(fontSize * 1.55)}px` }}
+        className="flex-1 min-h-0 overflow-y-auto p-3 bg-[var(--bg-canvas)] font-mono space-y-2.5 select-text"
       >
         {entries.map((entry) => (
           <div key={entry.id} className="space-y-1">
@@ -260,6 +293,47 @@ export const FilesConsoleSheet: React.FC<FilesConsoleSheetProps> = ({
           </div>
         ))}
         <div ref={outputEndRef} />
+      </div>
+
+      {/* Mobile Extra-Keys Strip (Termux / Antigravity-style) */}
+      <div
+        dir="ltr"
+        className="px-2.5 py-1.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-elevated)] flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+      >
+        {EXTRA_KEYS.map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            onClick={() => {
+              if (item.action === 'up') {
+                if (history.length === 0) return;
+                const nextIdx = historyIdx === -1 ? history.length - 1 : Math.max(0, historyIdx - 1);
+                setHistoryIdx(nextIdx);
+                setCommandInput(history[nextIdx] ?? '');
+                inputRef.current?.focus();
+              } else if (item.action === 'down') {
+                if (historyIdx === -1) return;
+                if (historyIdx >= history.length - 1) {
+                  setHistoryIdx(-1);
+                  setCommandInput('');
+                } else {
+                  const nextIdx = historyIdx + 1;
+                  setHistoryIdx(nextIdx);
+                  setCommandInput(history[nextIdx] ?? '');
+                }
+                inputRef.current?.focus();
+              } else if (item.run) {
+                void runCommand(item.run);
+              } else if (item.insert) {
+                setCommandInput((prev) => `${prev}${item.insert}`);
+                inputRef.current?.focus();
+              }
+            }}
+            className="shrink-0 min-h-[32px] min-w-[34px] px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] font-mono text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)]"
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
       {/* Command Input Bar */}

@@ -3,17 +3,22 @@ import {
   Activity,
   AlertTriangle,
   Coins,
+  Download,
+  ExternalLink,
   FolderOpen,
   Gauge,
   Globe,
   KeyRound,
+  Loader2,
   Lock,
   Moon,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Sparkles,
   Sun,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { getCopy } from '../i18n';
 import {
@@ -85,6 +90,113 @@ export const StatsMoreView: React.FC<StatsMoreViewProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [vaultBusy, setVaultBusy] = useState(false);
   const [vaultFeedback, setVaultFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<{
+    tag: string;
+    name: string;
+    apkUrl: string;
+    releaseUrl: string;
+    publishedAt?: string;
+  } | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      const res = await fetch(
+        'https://api.github.com/repos/mohsen-niksirat/9router-android/releases/latest',
+        { headers: { Accept: 'application/vnd.github+json' } }
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        tag_name?: string;
+        name?: string;
+        html_url?: string;
+        published_at?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
+      };
+      const apkAsset = data.assets?.find((a) => a.name?.toLowerCase().endsWith('.apk'));
+      setUpdateInfo({
+        tag: data.tag_name || 'latest',
+        name: data.name || data.tag_name || 'Release',
+        apkUrl: apkAsset?.browser_download_url || data.html_url || 'https://github.com/mohsen-niksirat/9router-android/releases/latest',
+        releaseUrl: data.html_url || 'https://github.com/mohsen-niksirat/9router-android/releases/latest',
+        publishedAt: data.published_at,
+      });
+    } catch (err) {
+      setUpdateError(
+        err instanceof Error
+          ? err.message
+          : settings.language === 'fa'
+            ? 'خطا در بررسی نسخه جدید'
+            : 'Failed to check for updates'
+      );
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleExportBackup = () => {
+    try {
+      const payload = {
+        format: '9router-backup-v1',
+        exportedAt: new Date().toISOString(),
+        settings,
+        providers,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `9router-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBackupNotice(
+        settings.language === 'fa' ? 'فایل بکاپ دانلود شد.' : 'Backup JSON downloaded.'
+      );
+      setTimeout(() => setBackupNotice(null), 3000);
+    } catch {
+      setBackupNotice(settings.language === 'fa' ? 'خطا در خروجی بکاپ.' : 'Backup export failed.');
+    }
+  };
+
+  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}')) as {
+          format?: string;
+          settings?: AppSettings;
+          providers?: ProviderConfig[];
+        };
+        if (parsed.format !== '9router-backup-v1') {
+          throw new Error('Invalid backup format');
+        }
+        if (parsed.settings) onUpdateSettings({ ...settings, ...parsed.settings });
+        if (Array.isArray(parsed.providers) && parsed.providers.length > 0) {
+          onUpdateProviders(parsed.providers);
+        }
+        setBackupNotice(
+          settings.language === 'fa'
+            ? 'بکاپ با موفقیت بازیابی شد.'
+            : 'Backup restored successfully.'
+        );
+        setTimeout(() => setBackupNotice(null), 3500);
+      } catch {
+        setBackupNotice(
+          settings.language === 'fa'
+            ? 'فایل بکاپ نامعتبر است.'
+            : 'Invalid backup file.'
+        );
+      }
+    };
+    reader.readAsText(file);
+  };
 
   const vaultMode = getVaultMode();
   const vaultBackend = getVaultStorageBackendLabel();
@@ -695,6 +807,91 @@ export const StatsMoreView: React.FC<StatsMoreViewProps> = ({
                     </button>
                   )}
                 </div>
+              )}
+            </div>
+
+            {/* In-App GitHub Release Updater & Config Backup/Restore */}
+            <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                  <RefreshCw className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                  <span>
+                    {settings.language === 'fa'
+                      ? 'بروزرسانی برنامه و بکاپ'
+                      : 'App Updates & Backup'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={() => void handleCheckUpdate()}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-[var(--bg-surface-tonal)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] disabled:opacity-60"
+                >
+                  {checkingUpdate ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {settings.language === 'fa' ? 'بررسی نسخه جدید' : 'Check Updates'}
+                  </span>
+                </button>
+              </div>
+
+              {updateError && (
+                <div className="text-xs text-red-500">{updateError}</div>
+              )}
+
+              {updateInfo && (
+                <div className="rounded-2xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] p-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[var(--text-primary)] font-mono" dir="ltr">
+                      {updateInfo.tag}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                      {updateInfo.name}
+                    </div>
+                  </div>
+                  <a
+                    href={updateInfo.apkUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-[var(--accent)] text-[var(--accent-on)] text-xs font-semibold"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{settings.language === 'fa' ? 'دانلود APK' : 'Download APK'}</span>
+                    <ExternalLink className="w-3 h-3 opacity-80" />
+                  </a>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)]"
+                >
+                  <Download className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>
+                    {settings.language === 'fa' ? 'خروجی بکاپ (JSON)' : 'Export Backup (JSON)'}
+                  </span>
+                </button>
+                <label className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>
+                    {settings.language === 'fa' ? 'بازیابی بکاپ' : 'Restore Backup'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleImportBackup}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {backupNotice && (
+                <div className="text-xs text-[var(--accent)] font-medium">{backupNotice}</div>
               )}
             </div>
 
