@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Server,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import { decryptSecret, encryptSecret, maskApiKey } from '../lib/cryptoVault';
 import { useBackOverlay } from '../lib/backNavigation';
 import {
   BASE_URL_PLACEHOLDER,
+  sanitizeBaseUrlInput,
   validateProviderForm,
   type ProviderFormErrors,
 } from '../lib/providerFormValidation';
@@ -56,15 +58,19 @@ export const RouterView: React.FC<RouterViewProps> = ({
   const t = getCopy(language);
   const [subTab, setSubTab] = useState<'providers' | 'combos' | 'gateway'>('providers');
 
-  // Add Custom Provider modal state
+  // Add / Edit Provider modal state
   const [showAddProvider, setShowAddProvider] = useState(false);
+  const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
   const [provName, setProvName] = useState('');
   const [provBaseUrl, setProvBaseUrl] = useState('');
   const [provModels, setProvModels] = useState('');
   const [provHeaders, setProvHeaders] = useState('');
+  const [provNotes, setProvNotes] = useState('');
   const [provInitialKey, setProvInitialKey] = useState('');
   const [provKind, setProvKind] = useState<ProviderConfig['kind']>('custom');
   const [provFormErrors, setProvFormErrors] = useState<ProviderFormErrors>({});
+  const [provSaveError, setProvSaveError] = useState<string | null>(null);
+  const [savingProvider, setSavingProvider] = useState(false);
 
   // Inline Add Key inputs keyed by providerId
   const [newKeyInput, setNewKeyInput] = useState<Record<string, { label: string; key: string }>>({});
@@ -106,27 +112,58 @@ export const RouterView: React.FC<RouterViewProps> = ({
   };
 
   const applyPreset = (preset: (typeof PROVIDER_PRESETS)[number]) => {
+    setEditingProviderId(null);
     setProvName(preset.name);
     setProvBaseUrl(preset.baseUrl);
     setProvModels(preset.models.join(', '));
     setProvKind(preset.kind);
     setProvHeaders('');
+    setProvNotes(preset.notes || '');
     setProvInitialKey('');
     setProvFormErrors({});
+    setProvSaveError(null);
+    setShowAddProvider(true);
+  };
+
+  const openEditProviderModal = (provider: ProviderConfig) => {
+    setEditingProviderId(provider.id);
+    setProvName(provider.name);
+    setProvBaseUrl(provider.baseUrl ?? '');
+    setProvModels(provider.models.join(', '));
+    setProvHeaders(
+      provider.customHeaders && Object.keys(provider.customHeaders).length > 0
+        ? JSON.stringify(provider.customHeaders, null, 2)
+        : ''
+    );
+    setProvNotes(provider.notes ?? '');
+    setProvKind(provider.kind);
+    setProvInitialKey('');
+    setProvFormErrors({});
+    setProvSaveError(null);
     setShowAddProvider(true);
   };
 
   const handleSaveCustomProvider = async (e: React.FormEvent) => {
     e.preventDefault();
+    setProvSaveError(null);
+    const isBuiltInGeminiEdit = editingProviderId !== null && provKind === 'built-in-gemini';
     const validation = validateProviderForm({
       name: provName,
       baseUrl: provBaseUrl,
       modelsInput: provModels,
       customHeadersInput: provHeaders,
+      requireBaseUrl: !isBuiltInGeminiEdit,
     });
     if (!validation.valid || !validation.normalized) {
       setProvFormErrors(validation.errors);
-      if (validation.errors.customHeaders) {
+      if (validation.errors.baseUrl) {
+        notify(
+          language === 'fa'
+            ? 'آدرس Base URL معتبر نیست (مثال: https://miarouter.online/v1)'
+            : validation.errors.baseUrl,
+          false
+        );
+      } else if (validation.errors.customHeaders) {
         notify(
           language === 'fa' ? 'فرمت JSON هدرها معتبر نیست' : validation.errors.customHeaders,
           false
@@ -138,42 +175,113 @@ export const RouterView: React.FC<RouterViewProps> = ({
     setProvFormErrors({});
     const { name, baseUrl, models, defaultModel, customHeaders } = validation.normalized;
 
-    const keys: ProviderKeyEntry[] = [];
-    if (provInitialKey.trim()) {
-      keys.push({
-        id: `key_${Date.now()}`,
-        label: language === 'fa' ? 'کلید اصلی' : 'Primary Key',
-        maskedPreview: maskApiKey(provInitialKey),
-        encryptedKey: await encryptSecret(provInitialKey.trim()),
-        enabled: true,
-        healthStatus: 'untested',
-        usageCount: 0,
-      });
+    setSavingProvider(true);
+    try {
+      const extraKeys: ProviderKeyEntry[] = [];
+      if (provInitialKey.trim()) {
+        extraKeys.push({
+          id: `key_${Date.now()}`,
+          label: language === 'fa' ? 'کلید اصلی' : 'Primary Key',
+          maskedPreview: maskApiKey(provInitialKey),
+          encryptedKey: await encryptSecret(provInitialKey.trim()),
+          enabled: true,
+          healthStatus: 'untested',
+          usageCount: 0,
+        });
+      }
+
+      if (editingProviderId) {
+        const existing = providers.find((p) => p.id === editingProviderId);
+        if (!existing) {
+          throw new Error(language === 'fa' ? 'ارائه‌دهنده پیدا نشد' : 'Provider not found');
+        }
+        const nextDefaultModel = models.includes(existing.defaultModel)
+          ? existing.defaultModel
+          : defaultModel;
+        const nextProvider: ProviderConfig = {
+          ...existing,
+          name,
+          baseUrl: isBuiltInGeminiEdit ? existing.baseUrl : baseUrl,
+          models,
+          defaultModel: nextDefaultModel,
+          customHeaders,
+          notes: provNotes.trim() || undefined,
+          keys: extraKeys.length > 0 ? [...existing.keys, ...extraKeys] : existing.keys,
+        };
+
+        onUpdateProviders(
+          providers.map((p) => (p.id === editingProviderId ? nextProvider : p))
+        );
+
+        if (
+          activeRoute.type === 'provider' &&
+          activeRoute.providerId === editingProviderId &&
+          nextDefaultModel &&
+          !models.includes(activeRoute.model)
+        ) {
+          onSelectActiveRoute({
+            type: 'provider',
+            providerId: editingProviderId,
+            model: nextDefaultModel,
+          });
+        }
+
+        setShowAddProvider(false);
+        setEditingProviderId(null);
+        setProvName('');
+        setProvBaseUrl('');
+        setProvModels('');
+        setProvHeaders('');
+        setProvNotes('');
+        setProvInitialKey('');
+        setProvFormErrors({});
+        setProvSaveError(null);
+        notify(
+          language === 'fa'
+            ? `ارائه‌دهنده ${nextProvider.name} بروزرسانی شد`
+            : `Updated ${nextProvider.name}`
+        );
+      } else {
+        const created: ProviderConfig = {
+          id: `prov_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name,
+          kind: provKind,
+          baseUrl,
+          models,
+          defaultModel,
+          keyStrategy: 'round-robin',
+          roundRobinIndex: 0,
+          customHeaders,
+          notes: provNotes.trim() || undefined,
+          keys: extraKeys,
+          enabled: true,
+        };
+
+        onUpdateProviders([...providers, created]);
+        setShowAddProvider(false);
+        setEditingProviderId(null);
+        setProvName('');
+        setProvBaseUrl('');
+        setProvModels('');
+        setProvHeaders('');
+        setProvNotes('');
+        setProvInitialKey('');
+        setProvFormErrors({});
+        setProvSaveError(null);
+        notify(language === 'fa' ? `ارائه‌دهنده ${created.name} اضافه شد` : `Added ${created.name}`);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : language === 'fa'
+            ? 'خطا در ذخیره ارائه‌دهنده'
+            : 'Failed to save provider';
+      setProvSaveError(msg);
+      notify(msg, false);
+    } finally {
+      setSavingProvider(false);
     }
-
-    const created: ProviderConfig = {
-      id: `prov_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name,
-      kind: provKind,
-      baseUrl,
-      models,
-      defaultModel,
-      keyStrategy: 'round-robin',
-      roundRobinIndex: 0,
-      customHeaders,
-      keys,
-      enabled: true,
-    };
-
-    onUpdateProviders([...providers, created]);
-    setShowAddProvider(false);
-    setProvName('');
-    setProvBaseUrl('');
-    setProvModels('');
-    setProvHeaders('');
-    setProvInitialKey('');
-    setProvFormErrors({});
-    notify(language === 'fa' ? `ارائه‌دهنده ${created.name} اضافه شد` : `Added ${created.name}`);
   };
 
   const handleAddKeyToProvider = async (providerId: string) => {
@@ -429,7 +537,8 @@ export const RouterView: React.FC<RouterViewProps> = ({
     if (!gwUrl.trim()) return;
     setGwBusy(true);
     try {
-      const cleanUrl = gwUrl.trim().replace(/\/+$/, '');
+      const cleanUrl = sanitizeBaseUrlInput(gwUrl).replace(/\/+$/, '');
+      if (!cleanUrl) return;
       const data = await checkProviderHealth({
         kind: 'cloudflare-worker',
         baseUrl: cleanUrl,
@@ -584,13 +693,16 @@ export const RouterView: React.FC<RouterViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    setEditingProviderId(null);
                     setProvName('');
                     setProvBaseUrl('');
                     setProvModels('');
                     setProvHeaders('');
+                    setProvNotes('');
                     setProvInitialKey('');
                     setProvKind('custom');
                     setProvFormErrors({});
+                    setProvSaveError(null);
                     setShowAddProvider(true);
                   }}
                   className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-on)] text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap"
@@ -735,6 +847,15 @@ export const RouterView: React.FC<RouterViewProps> = ({
                         >
                           <Pencil className="w-3.5 h-3.5" />
                           <span>{language === 'fa' ? 'ویرایش مدل‌ها' : 'Edit Models'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => openEditProviderModal(provider)}
+                          className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-tonal)] transition-colors"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>{language === 'fa' ? 'ویرایش' : 'Edit'}</span>
                         </button>
 
                         {!isBuiltIn && (
@@ -1115,6 +1236,7 @@ export const RouterView: React.FC<RouterViewProps> = ({
         {/* SUB-TAB 3: CLOUDFLARE WORKER / PERSONAL 9ROUTER GATEWAY */}
         {subTab === 'gateway' && (
           <form
+            noValidate
             onSubmit={handleConnectGateway}
             className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 space-y-5 max-w-2xl"
           >
@@ -1150,9 +1272,12 @@ export const RouterView: React.FC<RouterViewProps> = ({
                   {t.router.baseUrl}
                 </label>
                 <input
-                  type="url"
+                  type="text"
+                  inputMode="url"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                   dir="ltr"
-                  required
                   value={gwUrl}
                   onChange={(e) => setGwUrl(e.target.value)}
                   placeholder={t.router.gatewayUrlPlaceholder}
@@ -1187,16 +1312,21 @@ export const RouterView: React.FC<RouterViewProps> = ({
         )}
       </div>
 
-      {/* ADD CUSTOM PROVIDER MODAL */}
+      {/* ADD / EDIT PROVIDER MODAL */}
       {showAddProvider && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm p-4">
           <form
+            noValidate
             onSubmit={handleSaveCustomProvider}
             className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                {t.router.addCustomProvider}
+                {editingProviderId
+                  ? language === 'fa'
+                    ? 'ویرایش ارائه‌دهنده'
+                    : 'Edit Provider'
+                  : t.router.addCustomProvider}
               </h3>
               <button
                 type="button"
@@ -1214,7 +1344,6 @@ export const RouterView: React.FC<RouterViewProps> = ({
                 </label>
                 <input
                   type="text"
-                  required
                   value={provName}
                   onChange={(e) => {
                     setProvName(e.target.value);
@@ -1228,27 +1357,37 @@ export const RouterView: React.FC<RouterViewProps> = ({
                 )}
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {t.router.baseUrl}
-                </label>
-                <input
-                  type="url"
-                  dir="ltr"
-                  required
-                  value={provBaseUrl}
-                  onChange={(e) => {
-                    setProvBaseUrl(e.target.value);
-                    if (provFormErrors.baseUrl)
-                      setProvFormErrors((p) => ({ ...p, baseUrl: undefined }));
-                  }}
-                  placeholder={BASE_URL_PLACEHOLDER}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] font-mono text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-                />
-                {provFormErrors.baseUrl && (
-                  <p className="mt-1 text-xs text-red-500">{provFormErrors.baseUrl}</p>
-                )}
-              </div>
+              {!(editingProviderId !== null && provKind === 'built-in-gemini') && (
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                    {t.router.baseUrl}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="url"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    dir="ltr"
+                    value={provBaseUrl}
+                    onChange={(e) => {
+                      setProvBaseUrl(e.target.value);
+                      if (provFormErrors.baseUrl)
+                        setProvFormErrors((p) => ({ ...p, baseUrl: undefined }));
+                    }}
+                    placeholder={BASE_URL_PLACEHOLDER}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] font-mono text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                  <p className="mt-1 text-[11px] text-[var(--text-muted)]" dir="ltr">
+                    {language === 'fa'
+                      ? 'مثال: https://miarouter.online/v1 (با / یا بدون /)'
+                      : 'e.g. https://miarouter.online/v1 (trailing slash optional)'}
+                  </p>
+                  {provFormErrors.baseUrl && (
+                    <p className="mt-1 text-xs text-red-500">{provFormErrors.baseUrl}</p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
@@ -1266,7 +1405,11 @@ export const RouterView: React.FC<RouterViewProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {t.router.keyPlaceholder}
+                  {editingProviderId
+                    ? language === 'fa'
+                      ? 'افزودن کلید جدید (اختیاری)'
+                      : 'Add New API Key (optional)'
+                    : t.router.keyPlaceholder}
                 </label>
                 <input
                   type="password"
@@ -1298,21 +1441,48 @@ export const RouterView: React.FC<RouterViewProps> = ({
                   <p className="mt-1 text-xs text-red-500">{provFormErrors.customHeaders}</p>
                 )}
               </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {language === 'fa' ? 'توضیحات (اختیاری)' : 'Notes (optional)'}
+                </label>
+                <input
+                  type="text"
+                  value={provNotes}
+                  onChange={(e) => setProvNotes(e.target.value)}
+                  placeholder={language === 'fa' ? 'یادداشت کوتاه درباره ارائه‌دهنده...' : 'Short note about this provider...'}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
             </div>
+
+            {provSaveError && (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+                {provSaveError}
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
+                disabled={savingProvider}
                 onClick={() => setShowAddProvider(false)}
-                className="min-h-[44px] px-4 rounded-xl text-sm text-[var(--text-secondary)]"
+                className="min-h-[44px] px-4 rounded-xl text-sm text-[var(--text-secondary)] disabled:opacity-50"
               >
                 {t.files.cancel}
               </button>
               <button
                 type="submit"
-                className="min-h-[44px] px-5 rounded-xl bg-[var(--accent)] text-[var(--accent-on)] text-sm font-semibold"
+                disabled={savingProvider}
+                className="min-h-[44px] px-5 rounded-xl bg-[var(--accent)] text-[var(--accent-on)] text-sm font-semibold disabled:opacity-50"
               >
-                {t.router.saveProvider}
+                {savingProvider
+                  ? language === 'fa'
+                    ? 'در حال ذخیره...'
+                    : 'Saving...'
+                  : editingProviderId
+                    ? t.files.save
+                    : t.router.saveProvider}
               </button>
             </div>
           </form>

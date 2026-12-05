@@ -5,6 +5,27 @@ export interface ProviderFormInput {
   baseUrl: string;
   modelsInput?: string;
   customHeadersInput?: string;
+  requireBaseUrl?: boolean;
+}
+
+const INVISIBLE_URL_CHARS_RE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?(\/|$)/i;
+
+/**
+ * Strip invisible BiDi/zero-width characters and whitespace from a Base URL input,
+ * and auto-prepend http:// or https:// when the user enters a bare host/path.
+ */
+export function sanitizeBaseUrlInput(raw: string): string {
+  const cleaned = (raw ?? '').replace(INVISIBLE_URL_CHARS_RE, '').trim();
+  if (!cleaned) return '';
+  if (
+    cleaned.includes('://') ||
+    /^(https?:|javascript:|data:|file:)/i.test(cleaned)
+  ) {
+    return cleaned;
+  }
+  const scheme = LOCAL_HOST_RE.test(cleaned) ? 'http://' : 'https://';
+  return `${scheme}${cleaned}`;
 }
 
 export interface ProviderFormErrors {
@@ -61,10 +82,13 @@ export function validateProviderForm(input: ProviderFormInput): ProviderFormVali
     errors.name = 'Provider name is required.';
   }
 
-  const trimmedUrl = (input.baseUrl ?? '').trim();
+  const requireBaseUrl = input.requireBaseUrl !== false;
+  const trimmedUrl = sanitizeBaseUrlInput(input.baseUrl ?? '');
   let normalizedUrl = '';
   if (!trimmedUrl) {
-    errors.baseUrl = 'Base URL is required.';
+    if (requireBaseUrl) {
+      errors.baseUrl = 'Base URL is required.';
+    }
   } else {
     try {
       const parsed = new URL(trimmedUrl);

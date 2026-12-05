@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BASE_URL_PLACEHOLDER,
+  sanitizeBaseUrlInput,
   validateProviderForm,
 } from '../src/lib/providerFormValidation';
 
@@ -73,4 +74,44 @@ test('validateProviderForm: parses optional models and rejects malformed custom 
   });
   assert.equal(badHeaders.valid, false);
   assert.ok(badHeaders.errors.customHeaders);
+});
+
+test('validateProviderForm: accepts URLs with or without trailing slash, BiDi chars, and bare hosts', () => {
+  const withoutSlash = validateProviderForm({
+    name: 'MiaRouter',
+    baseUrl: 'https://miarouter.online/v1',
+  });
+  assert.equal(withoutSlash.valid, true);
+  assert.equal(withoutSlash.normalized?.baseUrl, 'https://miarouter.online/v1');
+
+  const withSlash = validateProviderForm({
+    name: 'MiaRouter',
+    baseUrl: 'https://miarouter.online/v1/',
+  });
+  assert.equal(withSlash.valid, true);
+  assert.equal(withSlash.normalized?.baseUrl, 'https://miarouter.online/v1');
+
+  const withInvisibleChars = validateProviderForm({
+    name: 'MiaRouter',
+    baseUrl: ' \u200ehttps://miarouter.online/v1\u200b\u200f ',
+  });
+  assert.equal(withInvisibleChars.valid, true);
+  assert.equal(withInvisibleChars.normalized?.baseUrl, 'https://miarouter.online/v1');
+
+  const bareHost = validateProviderForm({
+    name: 'MiaRouter',
+    baseUrl: 'miarouter.online/v1',
+  });
+  assert.equal(bareHost.valid, true);
+  assert.equal(bareHost.normalized?.baseUrl, 'https://miarouter.online/v1');
+
+  assert.equal(sanitizeBaseUrlInput('localhost:11434/v1'), 'http://localhost:11434/v1');
+
+  const optionalBaseUrl = validateProviderForm({
+    name: 'Google Gemini (BYOK)',
+    baseUrl: '',
+    requireBaseUrl: false,
+  });
+  assert.equal(optionalBaseUrl.valid, true);
+  assert.equal(optionalBaseUrl.normalized?.baseUrl, '');
 });
